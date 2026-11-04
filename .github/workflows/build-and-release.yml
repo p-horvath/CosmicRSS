@@ -7,13 +7,16 @@ on:
   workflow_dispatch:
 
 permissions:
-  id-token: write
-  contents: write
-  attestations: write
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
 
     steps:
       - name: Checkout code
@@ -25,14 +28,19 @@ jobs:
           sudo apt-get install -y libxkbcommon-dev
 
       - name: Build release binary
-        run: cargo build --release
+        run: cargo build --release --locked
 
       - name: Generate artifact attestation
         uses: actions/attest@v4
         with:
-          subject-path: 'target/release/cosmic-rss'
+          subject-path: target/release/cosmic-rss
 
       - name: Publish Release
+        if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: ${{ github.ref_name }}
           files: target/release/cosmic-rss
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
