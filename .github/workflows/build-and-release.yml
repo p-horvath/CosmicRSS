@@ -1,0 +1,33 @@
+name: Build and Attest Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+  attestations: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Generate artifact attestation
+        uses: actions/attest@v4
+        with:
+          subject-path: 'target/release/cosmic-rss'
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: target/release/cosmic-rss
