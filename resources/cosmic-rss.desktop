@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=COSMIC RSS
+Comment=Simple RSS reader for the COSMIC desktop
+Exec=/opt/cosmic-rss
+Terminal=false
+Type=Application
+Icon=application-rss+xml-symbolic
+Categories=COSMIC;
