@@ -46,6 +46,10 @@ pub fn init() -> Connection {
             summary   TEXT,
             published TEXT,
             read      INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS settings (
+            key   TEXT PRIMARY KEY,
+            value TEXT
         );",
     )
     .unwrap();
@@ -91,6 +95,65 @@ pub fn set_channel_title(conn: &Connection, id: &str, title: &str) -> anyhow::Re
         params![title, id],
     )?;
     Ok(())
+}
+
+/// Reads a single setting value; `None` when the key is absent.
+pub fn get_setting(conn: &Connection, key: &str) -> anyhow::Result<Option<String>> {
+    let mut stmt = conn.prepare("SELECT value FROM settings WHERE key = ?1")?;
+    let mut rows = stmt.query(params![key])?;
+    let Some(row) = rows.next()? else { return Ok(None) };
+    let value: String = row.get(0)?;
+    Ok(Some(value))
+}
+
+/// Sets a single setting value.
+pub fn set_setting(conn: &Connection, key: &str, value: &str) -> anyhow::Result<()> {
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )?;
+    Ok(())
+}
+
+/// The configured per-feed retention limit (`None` = unlimited).
+/// Missing/unparsable/zero values all mean unlimited.
+pub fn retention_count(conn: &Connection) -> Option<usize> {
+    get_setting(conn, "retention_count")
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse::<usize>().ok())
+        .and_then(|n| if n >= 1 { Some(n) } else { None })
+}
+
+/// Persists the retention setting (`None` = unlimited, stored as `"0"`).
+pub fn set_retention(conn: &Connection, value: Option<usize>) -> anyhow::Result<()> {
+    let s = value
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| "0".to_string());
+    set_setting(conn, "retention_count", &s)
+}
+
+/// Deletes entries beyond the newest `limit` per channel (by `published`,
+/// newest first) and returns the number of rows deleted. Channels with fewer
+/// entries than the limit are left untouched.
+pub fn prune_retention(conn: &Connection, limit: usize) -> anyhow::Result<usize> {
+    let mut stmt = conn.prepare("SELECT id FROM channel")?;
+    let ids: Vec<String> = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut total = 0usize;
+    for id in ids {
+        let n = conn.execute(
+            "DELETE FROM entry WHERE channel = ?1 AND id NOT IN (
+                SELECT id FROM entry WHERE channel = ?1 ORDER BY published DESC LIMIT ?2
+            )",
+            params![id, limit as i64],
+        )?;
+        total += n;
+    }
+    Ok(total)
 }
 
 /// Removes a feed and all of its entries.
@@ -252,9 +315,12 @@ pub fn count_for_channel(conn: &Connection, channel_id: &str) -> anyhow::Result<
 
 #[cfg(test)]
 mod tests {
-    use super::{count_unread, init, load_page, set_entry_read, store};
+    use super::{
+        count_unread, count_for_channel, init, load_page, load_page_for_channel, prune_retention,
+        retention_count, set_entry_read, set_retention, store,
+    };
     use crate::feed::{Channel, Entry};
-    use chrono::{DateTime, Utc};
+    use chrono::{DateTime, Duration, Utc};
 
     const FEED_URL: &str = "https://example.com/feed.xml";
 
@@ -323,6 +389,65 @@ mod tests {
         assert!(page.iter().find(|e| e.id == "a").unwrap().read);
         assert!(!page.iter().find(|e| e.id == "b").unwrap().read);
         assert_eq!(count_unread(&conn, None).unwrap(), 1);
+
+        // Settings round-trip: unset/zero is unlimited; a positive limit sticks.
+        assert_eq!(retention_count(&conn), None);
+        set_retention(&conn, Some(50)).unwrap();
+        assert_eq!(retention_count(&conn), Some(50));
+        set_retention(&conn, None).unwrap();
+        assert_eq!(retention_count(&conn), None);
+
+        // Prune: seed a feed over the limit (plus another, unaffected feed) and
+        // enforce a per-feed cap of 5 — each channel keeps its 5 most recent.
+        const PRUNE_URL: &str = "https://example.com/prune.xml";
+        const OTHER_URL: &str = "https://example.com/other.xml";
+        let base = DateTime::parse_from_rfc3339("2024-01-20T10:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let mk_entries = |feed: &str, n: usize| -> Vec<Entry> {
+            (0..n)
+                .map(|i| Entry {
+                    id: format!("{feed}-{i:03}"),
+                    channel: feed.to_string(),
+                    title: format!("{feed} entry {i}"),
+                    link: String::new(),
+                    summary: None,
+                    published: base + Duration::minutes(i as i64),
+                    read: false,
+                })
+                .collect()
+        };
+        let mk_channel = |feed: &str, n: usize| Channel {
+            id: feed.to_string(),
+            title: feed.to_string(),
+            url: feed.to_string(),
+            entries: mk_entries(feed, n),
+        };
+        store(
+            &mut conn,
+            &[mk_channel(PRUNE_URL, 8), mk_channel(OTHER_URL, 6)],
+        )
+        .unwrap();
+
+        assert_eq!(prune_retention(&conn, 5).unwrap(), 4); // 3 + 1 from the two feeds
+        assert_eq!(count_for_channel(&conn, PRUNE_URL).unwrap(), 5);
+        assert_eq!(count_for_channel(&conn, OTHER_URL).unwrap(), 5);
+        let kept: Vec<String> = load_page_for_channel(&conn, PRUNE_URL, 0, 10)
+            .unwrap()
+            .iter()
+            .map(|e| e.id.clone())
+            .collect();
+        // The five most recent entries (ids 003–007), newest first.
+        assert_eq!(
+            kept,
+            vec![
+                format!("{PRUNE_URL}-007"),
+                format!("{PRUNE_URL}-006"),
+                format!("{PRUNE_URL}-005"),
+                format!("{PRUNE_URL}-004"),
+                format!("{PRUNE_URL}-003"),
+            ]
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::env::remove_var("XDG_DATA_HOME");

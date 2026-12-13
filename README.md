@@ -8,8 +8,6 @@ A simple RSS reader built with [libcosmic](https://github.com/pop-os/libcosmic) 
 >
 > My goal was simple: get an RSS reader that works for me on COSMIC. Nothing more, nothing less.
 
----
-
 ## Screenshots
 
 | Light | Dark |
@@ -24,9 +22,10 @@ A simple RSS reader built with [libcosmic](https://github.com/pop-os/libcosmic) 
 - Delete feeds: right-click a feed in the sidebar → **Delete feed**
 - Rename feeds: right-click → **Rename feed** - the title is preserved across syncs and restarts
 - Import/export subscriptions as OPML (**Feeds → Export OPML… / Import OPML…**) - compatible with other feed readers (Reeder, Feedly, NetNewsWire, …)
+- Configurable per-feed retention (**Feeds → Retention**): keep 50/100/200 articles per feed (or everything) - the oldest entries are pruned immediately and on every sync
 - Displays feeds in a collapsible sidebar - click a feed to filter articles, "All Articles" shows everything
 - Tracks read/unread state: clicking an article row (or opening it in the browser) marks it read, clicking again marks it unread; read articles are dimmed. Read state survives restarts and feed syncs
-- Unread counts: each feed in the sidebar shows its unread number ("All Articles" shows the total), and the footer shows the unread count for the current view
+- Unread counts: each feed in the sidebar shows its unread number ("All Articles" shows the total), and a pinned status bar below the list keeps the active view's unread count visible at any scroll position
 - Lazy-loads articles as you scroll, 50 at a time
 - Auto-syncs every 15 minutes in the background
 - "Refresh" button in the header to trigger an immediate sync
@@ -38,12 +37,27 @@ A simple RSS reader built with [libcosmic](https://github.com/pop-os/libcosmic) 
 - No notifications
 - RSS has no historical pagination, so older articles only accumulate over time as you leave the app running
 
----
-
 ## Requirements
 
+### Running the app
+
+- A COSMIC desktop session (tested on Fedora 45)
+
+### Developing (building from source)
+
 - Podman or Docker - for running the dev container
-- App tested on Fedora 45 + Cosmic
+
+## Installing the app
+
+Download the binary from [releases](https://github.com/p-horvath/CosmicRSS/releases) and move it to e.g. `/opt/cosmic-rss`.
+
+On first run, `rss.db` will be created in `~/.local/share/com.example.cosmic-rss/`. Delete it to start fresh:
+
+```bash
+rm ~/.local/share/com.example.cosmic-rss/rss.db
+```
+
+**Optional desktop entry.** A `cosmic-rss.desktop` file is provided in `resources/` if you want a menu entry for the app. Point `Exec` at wherever you run the binary (e.g. `Exec=/opt/cosmic-rss`) and install it - for example to `~/.local/share/applications/cosmic-rss.desktop` - then log out and back in for the menu to pick it up.
 
 ## Building
 
@@ -63,18 +77,6 @@ cargo check
 cargo build --release
 ```
 
-### 3. Run the binary from your host
-
-The built binary is at `target/release/cosmic-rss`.
-
-On first run, `rss.db` will be created in `~/.local/share/com.example.cosmic-rss/`. Delete it to start fresh:
-
-```bash
-rm ~/.local/share/com.example.cosmic-rss/rss.db
-```
-
----
-
 ## Project structure
 
 ```
@@ -85,8 +87,6 @@ src/
 ├── sync.rs    # RSS/Atom fetching, background sync loop
 └── db.rs      # SQLite setup, read/write helpers
 ```
-
----
 
 ## Dependencies
 

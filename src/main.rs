@@ -37,6 +37,8 @@ struct App {
     rename_text: String,
     /// Error banner text, shown at the top of the view (e.g. OPML failures).
     error_status: Option<String>,
+    /// Per-feed retention limit (`None` = unlimited, the default).
+    retention_count: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -56,6 +58,8 @@ enum Message {
     ExportOpml,
     /// "Feeds → Import OPML…": open the import dialog.
     ImportOpml,
+    /// Feeds → Retention → a per-feed limit (or `None` = unlimited).
+    SetRetention(Option<usize>),
     /// Import dialog result: parsed feeds, or `None` on cancel.
     ImportOpmlFeeds(Option<Vec<opml::FeedRef>>),
     /// Error banner text; shown at the top of the view.
@@ -85,6 +89,8 @@ enum MenuAction {
     AddFeed,
     ExportOpml,
     ImportOpml,
+    /// "Feeds → Retention → Keep N per feed" / "Keep everything".
+    SetRetention(Option<usize>),
 }
 
 impl menu::Action for MenuAction {
@@ -94,6 +100,7 @@ impl menu::Action for MenuAction {
             MenuAction::AddFeed => Message::AddFeed,
             MenuAction::ExportOpml => Message::ExportOpml,
             MenuAction::ImportOpml => Message::ImportOpml,
+            MenuAction::SetRetention(limit) => Message::SetRetention(*limit),
         }
     }
 }
@@ -142,6 +149,8 @@ impl Application for App {
                 .data(ch.id.clone());
         }
 
+        let retention_count = db::retention_count(&conn);
+
         let selected_entries = db::load_page(&conn, 0, PAGE_SIZE).unwrap_or_default();
         let all_loaded = selected_entries.len() < PAGE_SIZE;
 
@@ -160,6 +169,7 @@ impl Application for App {
             renaming_feed: None,
             rename_text: String::new(),
             error_status: None,
+            retention_count,
         };
         app.refresh_nav_counts();
         (app, Task::none())
@@ -211,7 +221,7 @@ impl Application for App {
                 .on_press(Message::RefreshNow)
                 .into()
         };
-        vec![menu_bar(), btn]
+        vec![menu_bar(self.retention_count), btn]
     }
 
     fn on_nav_select(&mut self, id: nav_bar::Id) -> Task<Message> {
@@ -244,6 +254,12 @@ impl Application for App {
                 self.syncing = false;
                 for c in &channels {
                     let _ = db::store(&mut self.conn, std::slice::from_ref(c));
+                }
+
+                // Enforce the retention limit (if one is set) right after the
+                // sync, so no feed grows past it between user actions.
+                if let Some(limit) = self.retention_count {
+                    let _ = db::prune_retention(&self.conn, limit);
                 }
 
                 let db_channels = db::load_channels(&self.conn).unwrap_or_default();
@@ -304,6 +320,27 @@ impl Application for App {
                 } else {
                     self.new_feed_url.clear();
                 }
+            }
+
+            Message::SetRetention(limit) => {
+                let _ = db::set_retention(&self.conn, limit);
+                self.retention_count = limit;
+                if let Some(n) = limit {
+                    // Enforce the limit immediately, not just on the next sync.
+                    let _ = db::prune_retention(&self.conn, n);
+                }
+                // Reset the view to the top so pagination reflects the trimmed
+                // set (Load more re-engages as needed).
+                self.selected_offset = 0;
+                let active = self.nav.active();
+                let channel_id: Option<String> = self.nav.data(active).cloned();
+                self.selected_entries = match &channel_id {
+                    None => db::load_page(&self.conn, 0, PAGE_SIZE).unwrap_or_default(),
+                    Some(cid) => db::load_page_for_channel(&self.conn, cid, 0, PAGE_SIZE)
+                        .unwrap_or_default(),
+                };
+                self.all_loaded = self.selected_entries.len() < PAGE_SIZE;
+                self.refresh_nav_counts();
             }
 
             Message::AddFeedSubmit => {
@@ -706,32 +743,17 @@ impl Application for App {
             );
         }
 
-        let unread = db::count_unread(&self.conn, channel_id.as_deref()).unwrap_or(0);
-
+        // The unread count lives in the pinned status bar below the scrollable,
+        // so it stays visible at any scroll position. In-list we only keep the
+        // "Load more" control and the empty state.
         if !self.all_loaded {
             col = col.push(Space::new().height(space_xxs));
             col = col.push(
                 Row::new()
                     .spacing(space_xs)
-                    .push(button::text("Load more").on_press(Message::LoadMore))
-                    .push(
-                        caption(format!(
-                            "{} loaded ({} unread)",
-                            self.selected_entries.len(),
-                            unread
-                        )),
-                    ),
+                    .push(button::text("Load more").on_press(Message::LoadMore)),
             );
-        } else if !self.selected_entries.is_empty() {
-            col = col.push(Space::new().height(space_xxs));
-            col = col.push(
-                caption(format!(
-                    "All {} articles loaded ({} unread)",
-                    self.selected_entries.len(),
-                    unread
-                )),
-            );
-        } else {
+        } else if self.selected_entries.is_empty() {
             col = col.push(body("No articles yet"));
         }
 
@@ -757,6 +779,7 @@ impl Application for App {
         }
 
         view = view.push(scroller);
+        view = view.push(self.status_bar());
 
         container(view)
             .padding(space_s)
@@ -801,6 +824,27 @@ enum SyncState {
 }
 
 impl App {
+    /// Always-visible strip below the scrollable showing the active view's
+    /// unread count, so it stays on screen at any scroll position.
+    fn status_bar(&self) -> Element<'_, Message> {
+        let active = self.nav.active();
+        let channel_id: Option<String> = self.nav.data(active).cloned();
+        let unread = db::count_unread(&self.conn, channel_id.as_deref()).unwrap_or(0);
+        let title = match &channel_id {
+            None => "All Articles".to_string(),
+            Some(cid) => self
+                .channels
+                .iter()
+                .find(|ch| &ch.id == cid)
+                .map(|ch| ch.title.clone())
+                .unwrap_or_else(|| cid.clone()),
+        };
+        Row::new()
+            .push(caption(format!("{title} - {unread} unread")))
+            .width(Length::Fill)
+            .into()
+    }
+
     /// Signal the sync loop to run a cycle now and start the header
     /// spinner. If a sync is already in flight, just re-signal it.
     fn start_sync(&mut self) -> Task<Message> {
@@ -813,7 +857,7 @@ impl App {
 
     /// Updates the nav labels with unread counts: a feed with unread entries
     /// shows `"{title} - {count}"` (the count is right-aligned in the label, so
-    /// it's separated from the title — nav items only take a plain text label
+    /// it's separated from the title - nav items only take a plain text label
     /// and always render it left-aligned), a feed with none shows just its
     /// title, and "All Articles" (the nav item with no data) shows the total.
     /// `text_set`
@@ -867,7 +911,7 @@ impl App {
     }
 }
 
-fn menu_bar<'a>() -> Element<'a, Message> {
+fn menu_bar<'a>(retention: Option<usize>) -> Element<'a, Message> {
     menu::bar(vec![menu::Tree::with_children(
         cosmic::widget::RcElementWrapper::new(Element::from(menu::root("Feeds"))),
         menu::items(
@@ -888,6 +932,39 @@ fn menu_bar<'a>() -> Element<'a, Message> {
                     Some(cosmic::widget::icon::from_name("document-open-symbolic").into()),
                     MenuAction::ImportOpml,
                 ),
+                menu::Item::Divider,
+                // Submenu of checkable per-feed retention limits; the ticked
+                // box mirrors the stored setting (the menu is rebuilt per
+                // render, so it is never stale).
+                menu::Item::Folder(
+                    "Retention",
+                    vec![
+                        menu::Item::CheckBox(
+                            "Keep 50 per feed",
+                            None,
+                            retention == Some(50),
+                            MenuAction::SetRetention(Some(50)),
+                        ),
+                        menu::Item::CheckBox(
+                            "Keep 100 per feed",
+                            None,
+                            retention == Some(100),
+                            MenuAction::SetRetention(Some(100)),
+                        ),
+                        menu::Item::CheckBox(
+                            "Keep 200 per feed",
+                            None,
+                            retention == Some(200),
+                            MenuAction::SetRetention(Some(200)),
+                        ),
+                        menu::Item::CheckBox(
+                            "Keep everything",
+                            None,
+                            retention.is_none(),
+                            MenuAction::SetRetention(None),
+                        ),
+                    ],
+                ),
             ],
         ),
     )])
@@ -898,7 +975,7 @@ fn menu_bar<'a>() -> Element<'a, Message> {
 }
 
 // Entry rows sit inside a transparent button, whose content text color is
-// transparent itself (it's meant for icon-only buttons) — so the text needs
+// transparent itself (it's meant for icon-only buttons) - so the text needs
 // an explicit color in both states; an inherited color would render nothing.
 fn normal_text_style(theme: &cosmic::theme::Theme) -> cosmic::iced::widget::text::Style {
     cosmic::iced::widget::text::Style {
