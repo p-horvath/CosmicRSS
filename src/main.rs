@@ -706,32 +706,17 @@ impl Application for App {
             );
         }
 
-        let unread = db::count_unread(&self.conn, channel_id.as_deref()).unwrap_or(0);
-
+        // The unread count lives in the pinned status bar below the scrollable,
+        // so it stays visible at any scroll position. In-list we only keep the
+        // "Load more" control and the empty state.
         if !self.all_loaded {
             col = col.push(Space::new().height(space_xxs));
             col = col.push(
                 Row::new()
                     .spacing(space_xs)
-                    .push(button::text("Load more").on_press(Message::LoadMore))
-                    .push(
-                        caption(format!(
-                            "{} loaded ({} unread)",
-                            self.selected_entries.len(),
-                            unread
-                        )),
-                    ),
+                    .push(button::text("Load more").on_press(Message::LoadMore)),
             );
-        } else if !self.selected_entries.is_empty() {
-            col = col.push(Space::new().height(space_xxs));
-            col = col.push(
-                caption(format!(
-                    "All {} articles loaded ({} unread)",
-                    self.selected_entries.len(),
-                    unread
-                )),
-            );
-        } else {
+        } else if self.selected_entries.is_empty() {
             col = col.push(body("No articles yet"));
         }
 
@@ -757,6 +742,7 @@ impl Application for App {
         }
 
         view = view.push(scroller);
+        view = view.push(self.status_bar());
 
         container(view)
             .padding(space_s)
@@ -801,6 +787,27 @@ enum SyncState {
 }
 
 impl App {
+    /// Always-visible strip below the scrollable showing the active view's
+    /// unread count, so it stays on screen at any scroll position.
+    fn status_bar(&self) -> Element<'_, Message> {
+        let active = self.nav.active();
+        let channel_id: Option<String> = self.nav.data(active).cloned();
+        let unread = db::count_unread(&self.conn, channel_id.as_deref()).unwrap_or(0);
+        let title = match &channel_id {
+            None => "All Articles".to_string(),
+            Some(cid) => self
+                .channels
+                .iter()
+                .find(|ch| &ch.id == cid)
+                .map(|ch| ch.title.clone())
+                .unwrap_or_else(|| cid.clone()),
+        };
+        Row::new()
+            .push(caption(format!("{title} - {unread} unread")))
+            .width(Length::Fill)
+            .into()
+    }
+
     /// Signal the sync loop to run a cycle now and start the header
     /// spinner. If a sync is already in flight, just re-signal it.
     fn start_sync(&mut self) -> Task<Message> {
@@ -813,7 +820,7 @@ impl App {
 
     /// Updates the nav labels with unread counts: a feed with unread entries
     /// shows `"{title} - {count}"` (the count is right-aligned in the label, so
-    /// it's separated from the title — nav items only take a plain text label
+    /// it's separated from the title - nav items only take a plain text label
     /// and always render it left-aligned), a feed with none shows just its
     /// title, and "All Articles" (the nav item with no data) shows the total.
     /// `text_set`
@@ -898,7 +905,7 @@ fn menu_bar<'a>() -> Element<'a, Message> {
 }
 
 // Entry rows sit inside a transparent button, whose content text color is
-// transparent itself (it's meant for icon-only buttons) — so the text needs
+// transparent itself (it's meant for icon-only buttons) - so the text needs
 // an explicit color in both states; an inherited color would render nothing.
 fn normal_text_style(theme: &cosmic::theme::Theme) -> cosmic::iced::widget::text::Style {
     cosmic::iced::widget::text::Style {

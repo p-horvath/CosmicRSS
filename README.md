@@ -26,7 +26,7 @@ A simple RSS reader built with [libcosmic](https://github.com/pop-os/libcosmic) 
 - Import/export subscriptions as OPML (**Feeds → Export OPML… / Import OPML…**) - compatible with other feed readers (Reeder, Feedly, NetNewsWire, …)
 - Displays feeds in a collapsible sidebar - click a feed to filter articles, "All Articles" shows everything
 - Tracks read/unread state: clicking an article row (or opening it in the browser) marks it read, clicking again marks it unread; read articles are dimmed. Read state survives restarts and feed syncs
-- Unread counts: each feed in the sidebar shows its unread number ("All Articles" shows the total), and the footer shows the unread count for the current view
+- Unread counts: each feed in the sidebar shows its unread number ("All Articles" shows the total), and a pinned status bar below the list keeps the active view's unread count visible at any scroll position
 - Lazy-loads articles as you scroll, 50 at a time
 - Auto-syncs every 15 minutes in the background
 - "Refresh" button in the header to trigger an immediate sync
