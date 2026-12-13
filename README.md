@@ -8,8 +8,6 @@ A simple RSS reader built with [libcosmic](https://github.com/pop-os/libcosmic) 
 >
 > My goal was simple: get an RSS reader that works for me on COSMIC. Nothing more, nothing less.
 
----
-
 ## Screenshots
 
 | Light | Dark |
@@ -37,14 +35,29 @@ A simple RSS reader built with [libcosmic](https://github.com/pop-os/libcosmic) 
 - No article reading view - titles only, no content or summary pane
 - No search
 - No notifications
-- RSS has no historical pagination; without a retention limit, article lists only grow as you leave the app running (retention can cap this per feed, though older articles are still not reachable once pruned)
-
----
+- RSS has no historical pagination, so older articles only accumulate over time as you leave the app running
 
 ## Requirements
 
+### Running the app
+
+- A COSMIC desktop session (tested on Fedora 45)
+
+### Developing (building from source)
+
 - Podman or Docker - for running the dev container
-- App tested on Fedora 45 + Cosmic
+
+## Installing the app
+
+Download the binary from [releases](https://github.com/p-horvath/CosmicRSS/releases) and move it to e.g. `/opt/cosmic-rss`.
+
+On first run, `rss.db` will be created in `~/.local/share/com.example.cosmic-rss/`. Delete it to start fresh:
+
+```bash
+rm ~/.local/share/com.example.cosmic-rss/rss.db
+```
+
+**Optional desktop entry.** A `cosmic-rss.desktop` file is provided in `resources/` if you want a menu entry for the app. Point `Exec` at wherever you run the binary (e.g. `Exec=/opt/cosmic-rss`) and install it - for example to `~/.local/share/applications/cosmic-rss.desktop` - then log out and back in for the menu to pick it up.
 
 ## Building
 
@@ -64,18 +77,6 @@ cargo check
 cargo build --release
 ```
 
-### 3. Run the binary from your host
-
-The built binary is at `target/release/cosmic-rss`.
-
-On first run, `rss.db` will be created in `~/.local/share/com.example.cosmic-rss/`. Delete it to start fresh:
-
-```bash
-rm ~/.local/share/com.example.cosmic-rss/rss.db
-```
-
----
-
 ## Project structure
 
 ```
@@ -86,8 +87,6 @@ src/
 ├── sync.rs    # RSS/Atom fetching, background sync loop
 └── db.rs      # SQLite setup, read/write helpers
 ```
-
----
 
 ## Dependencies
 
