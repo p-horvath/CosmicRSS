@@ -24,6 +24,7 @@ A simple RSS reader built with [libcosmic](https://github.com/pop-os/libcosmic) 
 - Delete feeds: right-click a feed in the sidebar → **Delete feed**
 - Rename feeds: right-click → **Rename feed** - the title is preserved across syncs and restarts
 - Import/export subscriptions as OPML (**Feeds → Export OPML… / Import OPML…**) - compatible with other feed readers (Reeder, Feedly, NetNewsWire, …)
+- Configurable per-feed retention (**Feeds → Retention**): keep 50/100/200 articles per feed (or everything) - the oldest entries are pruned immediately and on every sync
 - Displays feeds in a collapsible sidebar - click a feed to filter articles, "All Articles" shows everything
 - Tracks read/unread state: clicking an article row (or opening it in the browser) marks it read, clicking again marks it unread; read articles are dimmed. Read state survives restarts and feed syncs
 - Unread counts: each feed in the sidebar shows its unread number ("All Articles" shows the total), and a pinned status bar below the list keeps the active view's unread count visible at any scroll position
@@ -36,7 +37,7 @@ A simple RSS reader built with [libcosmic](https://github.com/pop-os/libcosmic) 
 - No article reading view - titles only, no content or summary pane
 - No search
 - No notifications
-- RSS has no historical pagination, so older articles only accumulate over time as you leave the app running
+- RSS has no historical pagination; without a retention limit, article lists only grow as you leave the app running (retention can cap this per feed, though older articles are still not reachable once pruned)
 
 ---
 
